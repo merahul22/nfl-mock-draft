@@ -1,64 +1,205 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect } from "react";
+import { useDraftStore } from "@/store/useDraftStore";
+import teamsData from "@/data/teams.json";
+import { Loader2 } from "lucide-react";
+import PlayerBoard from "@/components/drafts/PlayerBoard";
+import TeamWarRoom from "@/components/drafts/TeamWarRoom";
+import DraftHistory from "@/components/drafts/DraftHistory";
+
 
 export default function Home() {
+  const { 
+    userTeamId, 
+    setUserTeam, 
+    currentPickIndex, 
+    currentRound, 
+    isDraftComplete,
+    isAIPicking,
+    setAIPicking,
+    availablePlayers,
+    draftPlayer,
+    resetDraft // <-- Added this so we can restart the game!
+  } = useDraftStore();
+
+  // ==========================================
+  // THE AI ORCHESTRATOR
+  // ==========================================
+  useEffect(() => {
+    let isCurrentTurn = true; 
+
+    const processAIPick = async () => {
+      if (userTeamId === null || isDraftComplete) return;
+
+      const currentTeam = teamsData[currentPickIndex];
+      
+      if (currentTeam.id === userTeamId) {
+         setAIPicking(false);
+         return;
+      }
+
+      setAIPicking(true);
+
+      try {
+        const response = await fetch('/api/drafts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            team: currentTeam,
+            availablePlayers
+          })
+        });
+
+        if (!response.ok) throw new Error("API Failed");
+
+        const data = await response.json();
+        
+        setTimeout(() => {
+          if (isCurrentTurn) draftPlayer(data.player, data.reasoning); 
+        }, 1500); 
+
+      } catch (error) {
+        console.error("Failed to fetch AI pick", error);
+        
+        const fallbackPlayer = availablePlayers.find(p => currentTeam.needs.includes(p.position)) || availablePlayers[0];
+        setTimeout(() => {
+          if (isCurrentTurn) draftPlayer(fallbackPlayer, "Auto-selected due to network timeout or quota limit.");
+        }, 1500);
+      }
+    };
+
+    processAIPick();
+
+    return () => {
+      isCurrentTurn = false; 
+    };
+  }, [currentPickIndex, currentRound, userTeamId, isDraftComplete, availablePlayers, draftPlayer, setAIPicking]);
+
+  // ==========================================
+  // VIEW 1: PRE-DRAFT SCREEN
+  // ==========================================
+  if (!userTeamId) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
+        <div className="max-w-3xl w-full space-y-8">
+          <div className="text-center space-y-2">
+            <h1 className="text-4xl font-bold tracking-tight text-slate-900">2026 NFL Mock Draft</h1>
+            <p className="text-slate-500 text-lg">Select the team you want to control.</p>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {teamsData.map((team) => (
+              <button
+                key={team.id}
+                onClick={() => setUserTeam(team.id)}
+                className="p-6 text-left bg-white border border-slate-200 rounded-xl hover:border-blue-500 hover:shadow-md transition-all group"
+              >
+                <h3 className="font-bold text-lg text-slate-900 group-hover:text-blue-600">{team.name}</h3>
+                <div className="flex gap-2 mt-3">
+                  {team.needs.map(need => (
+                    <span key={need} className="px-2.5 py-1 bg-slate-100 text-slate-600 text-xs font-medium rounded-md">
+                      {need}
+                    </span>
+                  ))}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // VIEW 2: POST-DRAFT SUMMARY
+  // ==========================================
+  if (isDraftComplete) {
+    const myPicks = useDraftStore.getState().draftHistory.filter(pick => pick.team.id === userTeamId);
+    
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
+        <div className="max-w-2xl w-full bg-white p-8 rounded-2xl shadow-xl border border-slate-200 text-center space-y-6">
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-100 text-blue-600 rounded-full mb-2">
+            <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path>
+            </svg>
+          </div>
+          <h1 className="text-4xl font-bold text-slate-900">Draft Complete!</h1>
+          <p className="text-slate-500 text-lg">You have successfully drafted your 2026 rookie class.</p>
+          
+          <div className="text-left bg-slate-50 p-6 rounded-xl border border-slate-200 mt-6">
+            <h3 className="font-bold text-slate-900 mb-4 border-b pb-2">Your Final Roster:</h3>
+            <ul className="space-y-3">
+              {myPicks.map((pick, i) => (
+                <li key={i} className="flex justify-between items-center font-medium">
+                  <span className="text-slate-700">Round {pick.round}: {pick.player.name}</span>
+                  <span className="text-blue-600 bg-blue-50 px-2 py-0.5 rounded text-sm font-bold border border-blue-100">{pick.player.position}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          
+          <button 
+            onClick={() => resetDraft()} 
+            className="mt-8 px-6 py-3 bg-slate-900 text-white rounded-lg font-bold hover:bg-blue-600 transition-colors w-full"
+          >
+            Start New Draft
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // VIEW 3: DRAFT DASHBOARD
+  // ==========================================
+  const currentTeamOnClock = teamsData[currentPickIndex];
+  const isUserTurn = currentTeamOnClock.id === userTeamId;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-slate-100 flex flex-col">
+      
+      <header className="bg-slate-900 text-white p-4 shadow-md sticky top-0 z-10 flex justify-between items-center">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
+            Round {currentRound} • Pick {currentPickIndex + 1}
+          </h2>
+          <div className="text-2xl font-bold flex items-center gap-3">
+            ON THE CLOCK: {currentTeamOnClock.name}
+            {isAIPicking && <Loader2 className="w-5 h-5 animate-spin text-blue-400" />}
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div>
+          {isUserTurn ? (
+             <span className="bg-blue-500 text-white px-4 py-1.5 rounded-full text-sm font-bold animate-pulse">
+               YOUR TURN
+             </span>
+          ) : (
+             <span className="bg-slate-700 text-slate-300 px-4 py-1.5 rounded-full text-sm font-bold">
+               SIMULATING...
+             </span>
+          )}
         </div>
+      </header>
+
+      <main className="flex-1 p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 max-w-[1600px] mx-auto w-full">
+        
+        <div className="lg:col-span-4 flex flex-col gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-200 overflow-hidden h-[calc(100vh-120px)]">
+          <h3 className="font-bold text-lg border-b pb-2">Big Board</h3>
+          <PlayerBoard isUserTurn={isUserTurn} />
+        </div>
+
+        <div className="lg:col-span-5 flex flex-col gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-200 overflow-hidden h-[calc(100vh-120px)]">
+          <h3 className="font-bold text-lg border-b pb-2">Draft Tracker</h3>
+          <DraftHistory isUserTurn={isUserTurn} />
+        </div>
+
+        <div className="lg:col-span-3 flex flex-col gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-200 overflow-hidden h-[calc(100vh-120px)]">
+          <h3 className="font-bold text-lg border-b pb-2">Your War Room</h3>
+          <TeamWarRoom />
+        </div>
+
       </main>
     </div>
   );
